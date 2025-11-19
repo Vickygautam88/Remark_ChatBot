@@ -17,11 +17,10 @@ from langchain_community.chat_message_histories import ChatMessageHistory
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.chains import LLMChain
 from langchain_core.runnables import RunnableParallel, RunnablePassthrough ,RunnableLambda
-from models import ChatHistory
 from rag_pipeline import get_retriever
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, validator, field_validator
 from collections import deque
 import uuid
 from db import Base, engine
@@ -42,10 +41,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from pydantic import BaseModel, Field, field_validator
+
 class ChatRequest(BaseModel):
     message: str = Field(..., description="User message/question")
-    user_type: str = Field("1", pattern="^(0|1|2)$", description="'0' for Guest , '1' for Employee, '2' for Employer")
+    user_type: str = Field("1", description="'0' for Guest , '1' for Employee, '2' for Employer" )
     user_id: str | None = Field(None, description="If absent, a new id is generated")
+     # Validate message (not empty / not spaces)
+    @field_validator("message")
+    def message_not_empty(cls, v):
+        if not v or not v.strip():
+            raise ValueError("Message cannot be empty or only spaces.")
+        return v
+
+    # Validate user_type with custom error
+    @field_validator("user_type")
+    def validate_user_type(cls, v):
+        allowed = {"0": "Guest", "1": "Employee", "2": "Employer"}
+        if v not in allowed:
+            raise ValueError(
+                "Invalid user_type. Allowed values: "
+                "0 = Guest, 1 = Employee, 2 = Employer"
+            )
+        return v
+
 
 class ChatResponse(BaseModel):
     answer: str
@@ -60,9 +79,9 @@ load_dotenv()
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 
 if not GOOGLE_API_KEY:
-    raise ValueError("❌ Missing GOOGLE_API_KEY in .env file")
+    raise ValueError("=> Missing GOOGLE_API_KEY in .env file")
 
-print("[🤖] Initializing Google Generative AI model...")
+print("=> Initializing Google Generative AI model...")
 
 llm = ChatGoogleGenerativeAI(
     model="gemini-2.0-flash",
@@ -93,7 +112,7 @@ def _ensure_user_memory(user_type: str, user_id: str) -> ConversationBufferWindo
         USER_MEMORY[user_type][user_id] = get_user_memory()
     return USER_MEMORY[user_type][user_id]
 
-# ✅ Global dictionary to store memory per user type
+#  Global dictionary to store memory per user type
 
 USER_MEMORY: dict[str, dict[str, ConversationBufferWindowMemory]] = {
     "1": {},
@@ -150,7 +169,7 @@ tell them those are for job seekers and guide them to employer tools (JD creatio
 # DataBase
 print("Creating database tables...")
 Base.metadata.create_all(bind=engine)
-print("✅ Database ready: chat_history.db")
+print("==> Database ready: chat_history.db")
 # Dependency — creates and closes DB session per request
 def get_db():
     db = SessionLocal()
@@ -187,14 +206,14 @@ def chat_with_user(request: ChatRequest,db=Depends(get_db)):
         response = rag_chain.invoke(user_message)
         answer = response.content if hasattr(response, "content") else str(response)
         
-        # ✅ Correct way to save memory + trigger summary
+        #  Correct way to save memory + trigger summary
         memory.save_context(
             {"question": user_message},
             {"response": answer}
         )
  
-        # 🔎 These only show existing summary and memory
-        print("🧠 WINDOW MEMORY:", memory.load_memory_variables({})["chat_history"])
+        #  These only show existing summary and memory
+        print("=> WINDOW MEMORY:", memory.load_memory_variables({})["chat_history"])
 
         # Save chat to database
         chat_entry = ChatHistory(
@@ -210,7 +229,7 @@ def chat_with_user(request: ChatRequest,db=Depends(get_db)):
         return ChatResponse(answer=answer,user_id=user_id)
 
     except Exception as e:
-        print("❌ Error in chat_with_user:", e)
+        print("=> Error in chat_with_user:", e)
         print(traceback.format_exc())
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -232,7 +251,7 @@ def delete_user_memory(user_type: str, user_id: str):
 
         # Delete user memory
         del USER_MEMORY[user_type][user_id]
-        print(f"🧹 Memory cleared for user_id={user_id}, user_type={user_type}")
+        print(f"=> Memory cleared for user_id={user_id}, user_type={user_type}")
 
         return {
             "status": "success",
