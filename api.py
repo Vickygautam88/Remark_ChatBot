@@ -23,9 +23,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, validator, field_validator
 from collections import deque
 import uuid
-from db import Base, engine
-from models import ChatHistory
-from db import SessionLocal
+from db import get_db
+import pymysql
+from sqlalchemy import text
+
+
 
 app = FastAPI(
     title="Remy Chat API",
@@ -166,17 +168,19 @@ Rules:
 tell them those are for job seekers and guide them to employer tools (JD creation, posting, screening, talent search).
 """)
 
-# DataBase
-print("Creating database tables...")
-Base.metadata.create_all(bind=engine)
-print("==> Database ready: chat_history.db")
-# Dependency — creates and closes DB session per request
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+# # Dependency — creates and closes DB session per request
+# def get_db():
+#     db = pymysql.connect(
+#         host="remark-db.cus0iutxtxoy.ap-south-1.rds.amazonaws.com",
+#         user="remarkawsdb",
+#         password="nHDL]&<P9Oj-~lKvre5d#rUSJKH?",
+#         database="remarkhr",
+#         cursorclass=pymysql.cursors.DictCursor
+#     )
+#     try:
+#         yield db
+#     finally:
+#         db.close()
 
 
 @app.post("/chat", response_model=ChatResponse)
@@ -184,7 +188,10 @@ def chat_with_user(request: ChatRequest,db=Depends(get_db)):
     try:
         user_message = request.message
         user_type = request.user_type
-        user_id = request.user_id or str(uuid.uuid4())
+        user_id = request.user_id 
+        data_user = user_id       # for data base
+        if not user_id:
+            user_id= str(uuid.uuid4())
 
         # 🧠 Get Redis-backed memory
         memory = _ensure_user_memory(user_type, user_id)
@@ -216,15 +223,32 @@ def chat_with_user(request: ChatRequest,db=Depends(get_db)):
         print("=> WINDOW MEMORY:", memory.load_memory_variables({})["chat_history"])
 
         # Save chat to database
-        chat_entry = ChatHistory(
-            user_id=user_id,
-            user_type=request.user_type,
-            user_question=request.message,
-            answer=answer,
-        )
-        db.add(chat_entry)
-        db.commit()
-        db.refresh(chat_entry)
+        # Insert SQL (SQLAlchemy core)
+        if data_user:
+            stmt = text("""
+                INSERT INTO chat_with_ai 
+                    (cwa_user_id, cwa_context, cwa_ai_answer)
+                VALUES (:user_id, :ctx, :ans)
+            """)
+
+            db.execute(stmt, {
+                "user_id": data_user,
+                "ctx": user_message,
+                "ans": answer
+            })
+            db.commit()
+        else:
+            stmt = text("""
+                INSERT INTO chat_with_ai 
+                    ( cwa_context, cwa_ai_answer)
+                VALUES ( :ctx, :ans)
+            """)
+
+            db.execute(stmt, {
+                "ctx": user_message,
+                "ans": answer
+            })
+            db.commit()
 
         return ChatResponse(answer=answer,user_id=user_id)
 
