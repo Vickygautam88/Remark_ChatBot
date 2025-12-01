@@ -285,3 +285,7 @@ def delete_user_memory(user_type: str, user_id: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+import uvicorn
+
+if __name__ =="__main__":
+    uvicorn.run("api:app",reload=True, port=5006)
